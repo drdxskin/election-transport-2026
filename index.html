@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Election Transport Planner - Connected</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f3f4f6; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .slot-card { transition: all 0.2s; }
+        .slot-card:hover { transform: translateY(-2px); box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); }
+        .loader { border-top-color: #3498db; -webkit-animation: spinner 1.5s linear infinite; animation: spinner 1.5s linear infinite; }
+        @keyframes spinner { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="p-6">
+
+    <script>
+        const API_URL = "https://script.google.com/macros/s/AKfycbzgmFe-96BxZY2a4p_IRx9GHqQr1HmsVDewDd5UcmI9u7jdcfJLUj0dGcdNW3Gm2yd-dQ/exec"; 
+    </script>
+
+    <header class="max-w-6xl mx-auto mb-8 text-center">
+        <h1 class="text-3xl font-bold text-blue-900">🚙 Cloud Transport Planner</h1>
+        <p class="text-gray-600 mt-2 font-medium">Synced Live Database</p>
+        <div id="status-indicator" class="mt-2 text-xs font-bold text-gray-500">Connecting...</div>
+    </header>
+
+    <div id="loading-overlay" class="fixed inset-0 bg-white bg-opacity-80 z-50 flex flex-col items-center justify-center hidden">
+        <div class="loader ease-linear rounded-full border-4 border-t-4 border-gray-200 h-12 w-12 mb-4"></div>
+        <h2 class="text-center text-gray-500 text-xl font-semibold">Syncing with Server...</h2>
+    </div>
+
+    <main class="max-w-6xl mx-auto bg-white rounded-xl shadow-lg overflow-hidden flex flex-col md:flex-row min-h-[600px]">
+        
+        <aside class="w-full md:w-1/4 bg-blue-900 text-white p-4">
+            <h2 class="text-xl font-bold mb-6 border-b border-blue-700 pb-2">Assembly Points</h2>
+            <nav class="space-y-2">
+                <button onclick="switchLocation('Ashok Vihar')" id="btn-Ashok Vihar" class="loc-btn w-full text-left p-3 rounded hover:bg-blue-800 transition bg-blue-800 font-bold border-l-4 border-yellow-400">
+                    Ashok Vihar
+                </button>
+                <button onclick="switchLocation('Gujrawala Town')" id="btn-Gujrawala Town" class="loc-btn w-full text-left p-3 rounded hover:bg-blue-800 transition border-l-4 border-transparent">
+                    Gujrawala Town
+                </button>
+                <button onclick="switchLocation('Hindu Rao')" id="btn-Hindu Rao" class="loc-btn w-full text-left p-3 rounded hover:bg-blue-800 transition border-l-4 border-transparent">
+                    Hindu Rao Hospital
+                </button>
+                <button onclick="switchLocation('Kingsway Camp')" id="btn-Kingsway Camp" class="loc-btn w-full text-left p-3 rounded hover:bg-blue-800 transition border-l-4 border-transparent">
+                    Kingsway Camp
+                </button>
+            </nav>
+            <button onclick="refreshData()" class="mt-8 w-full bg-blue-700 text-sm py-2 rounded hover:bg-blue-600">
+                <i class="fas fa-sync-alt mr-2"></i> Refresh Data
+            </button>
+        </aside>
+
+        <section class="w-full md:w-3/4 p-6 bg-gray-50 overflow-y-auto">
+            <div class="flex justify-between items-center mb-6">
+                <h2 id="current-location-title" class="text-2xl font-bold text-gray-800">Ashok Vihar</h2>
+            </div>
+            <div id="slots-container" class="space-y-4"></div>
+        </section>
+    </main>
+
+    <div id="entryModal" class="fixed inset-0 bg-black bg-opacity-50 hidden flex items-center justify-center z-50">
+        <div class="bg-white rounded-lg shadow-xl p-6 w-96">
+            <h3 class="text-xl font-bold mb-4 text-gray-800">Add Passenger</h3>
+            <p class="text-sm text-gray-600 mb-4">Location: <span id="modal-loc" class="font-bold"></span><br>Time: <span id="modal-time" class="font-bold"></span></p>
+            <form onsubmit="saveEntry(event)">
+                <input type="text" id="inputName" placeholder="Name" required class="w-full p-2 border rounded mb-3">
+                <input type="tel" id="inputPhone" placeholder="Phone" required class="w-full p-2 border rounded mb-4">
+                <div class="flex justify-end space-x-2">
+                    <button type="button" onclick="closeModal()" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">Save to Server</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        const locations = ["Ashok Vihar", "Gujrawala Town", "Hindu Rao", "Kingsway Camp"];
+        const timeSlots = [
+            "09:00 AM - 10:00 AM", "10:00 AM - 11:00 AM", "11:00 AM - 12:00 PM",
+            "12:00 PM - 01:00 PM", "01:00 PM - 02:00 PM", "02:00 PM - 03:00 PM",
+            "03:00 PM - 04:00 PM", "04:00 PM - 05:00 PM"
+        ];
+
+        let currentState = { currentLocation: "Ashok Vihar", activeSlotIndex: null };
+        let serverData = []; // Raw data from server
+
+        // --- Core Functions ---
+
+        async function refreshData() {
+            showLoading(true);
+            try {
+                const response = await fetch(API_URL);
+                serverData = await response.json();
+                renderSlots();
+                document.getElementById('status-indicator').innerHTML = '<span class="text-green-600">● Online & Synced</span>';
+            } catch (error) {
+                alert("Error fetching data! Check internet.");
+                document.getElementById('status-indicator').innerHTML = '<span class="text-red-600">● Connection Error</span>';
+            }
+            showLoading(false);
+        }
+
+        function renderSlots() {
+            const container = document.getElementById('slots-container');
+            container.innerHTML = '';
+            
+            // Filter data for current location
+            const locData = serverData.filter(d => d.assemblyPoint === currentState.currentLocation);
+
+            timeSlots.forEach((slot, index) => {
+                // Find entries for this specific time slot
+                const entries = locData.filter(d => d.timeSlot === slot);
+
+                const entriesHtml = entries.length === 0 
+                    ? `<p class="text-sm text-gray-400 italic">No entries.</p>` 
+                    : `<div class="grid grid-cols-1 gap-2 mt-2">
+                        ${entries.map(entry => `
+                            <div class="flex justify-between items-center bg-blue-50 p-2 rounded border border-blue-100 text-sm">
+                                <div><span class="font-bold">${entry.name}</span> <span class="text-gray-500 ml-2">${entry.phone}</span></div>
+                                <button onclick="deleteEntry('${entry.name}', '${entry.phone}', '${slot}')" class="text-red-400 hover:text-red-600"><i class="fas fa-trash"></i></button>
+                            </div>
+                        `).join('')}
+                    </div>`;
+
+                container.innerHTML += `
+                    <div class="slot-card bg-white p-4 rounded-lg border border-gray-200 shadow-sm">
+                        <div class="flex justify-between items-center border-b border-gray-100 pb-2 mb-2">
+                            <h3 class="font-bold text-lg text-blue-800">${slot}</h3>
+                            <button onclick="openModal(${index})" class="text-xs bg-blue-600 text-white px-3 py-1 rounded">+ Add</button>
+                        </div>
+                        ${entriesHtml}
+                    </div>`;
+            });
+        }
+
+        async function saveEntry(e) {
+            e.preventDefault();
+            const name = document.getElementById('inputName').value;
+            const phone = document.getElementById('inputPhone').value;
+            const slot = timeSlots[currentState.activeSlotIndex];
+            
+            closeModal();
+            showLoading(true);
+
+            // Optimistic Update (Show it immediately while saving)
+            serverData.push({ assemblyPoint: currentState.currentLocation, timeSlot: slot, name, phone });
+            renderSlots();
+
+            // Send to Server
+            await fetch(API_URL, {
+                method: 'POST',
+                mode: 'no-cors', // Important for Google Apps Script
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: "add", assemblyPoint: currentState.currentLocation, timeSlot: slot, name, phone })
+            });
+
+            // Re-fetch to confirm sync
+            refreshData(); 
+        }
+
+        async function deleteEntry(name, phone, slot) {
+            if(!confirm('Delete this entry?')) return;
+            
+            showLoading(true);
+            
+            // Remove locally first
+            serverData = serverData.filter(d => !(d.name === name && d.phone === phone && d.timeSlot === slot));
+            renderSlots();
+
+            await fetch(API_URL, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: "delete", assemblyPoint: currentState.currentLocation, timeSlot: slot, name, phone })
+            });
+
+            refreshData();
+        }
+
+        // --- UI Helpers ---
+
+        function switchLocation(loc) {
+            currentState.currentLocation = loc;
+            document.getElementById('current-location-title').innerText = loc;
+            document.querySelectorAll('.loc-btn').forEach(b => {
+                b.classList.remove('bg-blue-800', 'font-bold', 'border-yellow-400');
+                b.classList.add('border-transparent');
+            });
+            document.getElementById(`btn-${loc}`).classList.add('bg-blue-800', 'font-bold', 'border-yellow-400');
+            renderSlots();
+        }
+
+        function openModal(index) {
+            currentState.activeSlotIndex = index;
+            document.getElementById('modal-loc').innerText = currentState.currentLocation;
+            document.getElementById('modal-time').innerText = timeSlots[index];
+            document.getElementById('entryModal').classList.remove('hidden');
+        }
+
+        function closeModal() { document.getElementById('entryModal').classList.add('hidden'); }
+        function showLoading(show) { 
+            const el = document.getElementById('loading-overlay');
+            show ? el.classList.remove('hidden') : el.classList.add('hidden'); 
+        }
+
+        // Initialize
+        refreshData();
+
+    </script>
+</body>
+</html>
